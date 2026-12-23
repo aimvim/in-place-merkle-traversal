@@ -1,0 +1,2 @@
+replaying Merkle with --fresh
+Lean kernel replay exit 0

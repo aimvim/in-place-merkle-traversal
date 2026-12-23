@@ -1,0 +1,695 @@
+\documentclass[orivec]{llncs}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={In-Place Merkle Traversal and the Cost of Retaining a Path},
+ pdfauthor={},pdfsubject={Exact bounds for generating successive authentication paths}}
+\pagestyle{plain}
+
+\newcommand{\sib}{\operatorname{sib}}
+\newcommand{\bit}{\operatorname{bit}}
+\newcommand{\node}[2]{V(#1,#2)}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\todoop}{\mathsf{Root}}
+\newcommand{\lowop}{\mathsf{Rebuild}}
+\newcommand{\foldop}{\mathsf{Fold}}
+\newcommand{\tickop}{\mathsf{Tick}}
+\newcommand{\bank}{C}
+\newcommand{\Rspace}{S_{\mathrm{res}}}
+\newcommand{\Espace}{S_{\mathrm{out}}}
+\newcommand{\wh}{W-1+m}
+\newcommand{\valtwo}{\nu_2}
+\newcommand{\ceil}[1]{\lceil #1\rceil}
+\newcommand{\floor}[1]{\lfloor #1\rfloor}
+
+\begin{document}
+\title{In-Place Merkle Traversal and the Cost\texorpdfstring{\\}{ }of Retaining a Path}
+\author{}
+\institute{}
+\maketitle
+\thispagestyle{plain}
+
+\begin{abstract}
+Can successive authentication paths be generated in the array holding the current path? For a perfect binary Merkle tree of height $H$, we give a strict in-place algorithm and prove that update $n$ needs exactly $2^{\nu_2(n)}$ leaf evaluations and one fewer internal merge at optimum. We then determine the storage for a worst-case leaf budget $W=2^k$ when $H=k+m+1$, $k\ge1$ and $m<W$. A resident path requires $H+m$ retained nodes. For $m\ge2$, one more node is necessary and sufficient during the computation. Removing it raises the optimal leaf budget to $3W/2-1$. Write-only output reduces the retained minimum to $2m+2$ for $m\ge2$ and $2m+1$ otherwise. A single index schedules all work. With one transient node the resident algorithm also minimizes weighted cost whenever leaves cost at least as much as merges. Lean~4 verifies the bounds down to array programs that must work for all leaf and merge functions.
+\keywords{Merkle traversal, hash-based signatures, formal verification}
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+An implementation of a stateful hash-based signature scheme needs a sequence of authentication paths. A path contains one sibling per tree level. Its length makes a natural target for the size of the signing device's traversal memory. But at the midpoint of the tree, the old path gives the root of the right half just as the next path needs many smaller nodes \emph{inside} that half. This is where saving memory can turn a single update into the dominant cost of traversal.
+
+Schoenmakers~\cite{schoenmakers} asked whether successive authentication paths could be generated in place (Sect.~8, p.~18 of the preproceedings). His hash-chain implementations also give a useful standard for bookkeeping, with a single round counter alongside the stored values. The question leaves the tree interface open. How much space does in-place traversal need if the caller can read the whole path between updates? How much does a device save if it may send a path once and forget it?
+
+We answer both questions for perfect binary trees with forward node evaluation and random access to leaves. This setting isolates a routine relevant to XMSS and LMS~\cite{xmss,lms,nist}. All bounds count the values in the traversal algorithm. An external supply of the current leaf, a persistent signature buffer available for reading, or a sequential leaf generator would change the resources being measured. We state these boundaries explicitly in Sect.~\ref{sec:model}. The main theorems hold both for forward computation on node addresses and for array programs required to produce the correct values for every choice of the underlying functions.
+
+\subsection{Results}
+
+Let $N=2^H$. After setup, update $n$ produces the path of leaf $n$ for $1\le n<N$. We count leaf evaluations $L$ and internal binary merges $F$ separately. Retained nodes survive from one update to the next. Peak storage also counts transient nodes. The following statements use a worst-case time budget on \emph{each} update.
+
+\begin{theorem}[Strict in-place traversal]\label{th:strict}
+For $H\ge1$, the path can be initialized and updated in its own $H$ cells. On update $n$, the simultaneous minima over algorithms retaining only the path are
+\[
+       L=2^{\valtwo(n)},\qquad F=2^{\valtwo(n)}-1 ,
+\]
+where $\valtwo(n)$ is the number of trailing zero bits of $n$. The total costs after setup are $H2^{H-1}$ leaves and $H2^{H-1}-(N-1)$ merges.
+\end{theorem}
+
+For the remaining theorems fix integers
+\begin{equation}\label{eq:range}
+        k\ge1,\qquad W=2^k,\qquad 0\le m<W,\qquad H=k+m+1.
+\end{equation}
+Input parameters $H$ and $k$ determine $m$. Thus raising the leaf budget by a factor two changes $m$ by one at fixed height.
+
+\begin{theorem}[Resident paths]\label{th:resident}
+The minimum number of retained nodes for $L\le W$ is $\Rspace=H+m$ when the entire current path must remain available. With these slots the optimal worst-case cost, for any real $\alpha\ge\beta\ge0$, is
+\begin{equation}\label{eq:weighted}
+       \min_{\mathcal A}\ \max_{1\le n<N}
+       \bigl(\alpha L_n+\beta F_n\bigr)
+       =\alpha W+\beta(\wh).
+\end{equation}
+A single traversal meets $L_n\le W$ and $F_n\le\wh$ using one extra transient value. Subject to $L_n\le W$, the merge bound is tight. If $H\le W$, it is tight even with no leaf cap.
+\end{theorem}
+
+\begin{theorem}[Streamed paths]\label{th:stream}
+When output may be written in any order and never read back, the minimum retained storage for $L\le W$ is
+\begin{equation}\label{eq:stream}
+     \Espace=\begin{cases}
+           2m+1 & m=0\ \text{or}\ m=1,\\
+           2m+2 & m\ge2 .
+         \end{cases}
+\end{equation}
+The lower bound allows unlimited workspace within a round. The upper bound uses at most $H+m+1$ simultaneous nodes and $\wh$ merges per update.
+\end{theorem}
+
+\begin{theorem}[Cost of one temporary node]\label{th:peak}
+For a resident path with leaf budget $W\le T<2W$, the minimum retained storage is $H+m$. The minimum simultaneous storage is
+\begin{equation}\label{eq:peak}
+     S_{\mathrm{peak}}(T)=
+       \begin{cases}
+          H+m+1 & m\ge2\ \text{and}\ T<3W/2-1,\\
+          H+m   & \text{otherwise}.
+       \end{cases}
+\end{equation}
+In particular, with $m\ge2$ and a hard cap of $H+m$ simultaneous values, the exact optimum worst-case leaf count is $3W/2-1$.
+\end{theorem}
+
+\begin{table}[t]
+\caption{Exact storage at $H=20$ and leaf budget $W$. The two retained counts correspond to the two output contracts. Peak is the resident minimum. The final column gives the optimal leaf budget if peak storage is restricted to the resident retained count.}\label{tab:examples}
+\centering
+\begin{tabular*}{0.96\textwidth}{@{\extracolsep{\fill}}rrrrrrr@{}}
+\toprule
+$k$ & $m$ & $W$ & Resident & Streamed & Peak & No spare cell\\
+\midrule
+19 & 0  & 524288 & 20 & 1  & 20 & 524288\\
+ 6 & 13 &     64 & 33 & 28 & 34 & 95\\
+ 5 & 14 &     32 & 34 & 30 & 35 & 47\\
+ 4 & 15 &     16 & 35 & 32 & 36 & 23\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Table~\ref{tab:examples} illustrates why the output contract matters. A single retained node suffices at the largest budget if it stores the topmost path value and the implementation rebuilds the lower levels each time. At the smaller budgets, the difference is only $k-1$ nodes for $m\ge2$. At $W=16$ the resident construction retains 35 nodes and peaks at 36. A device with exactly 35 slots needs a budget of 23 leaves even if internal merging is free.
+
+\paragraph{Linear-time regime.}
+For $H\ge2$, set $k=\ceil{\log_2 H}$. Then $H\le W<2H$, so both costs are $O(H)$. The resident and streamed minima at this budget are $2H-1-k$ and, for $m\ge2$, $2H-2k$. Even allowing an arbitrary fixed constant in an $O(H)$ leaf budget, these are $2H-\log_2 H+O(1)$ and $2H-2\log_2 H+O(1)$ respectively as space requirements for linear worst-case time. Indeed, round the constant times $H$ up to a power of two at least $H$ and apply the lower bounds. This determines the logarithmic savings as well as the leading coefficient.
+
+\section{Technical Overview}\label{sec:overview}
+
+\paragraph{Why the midpoint is expensive.}
+Write $a=N/2$. At $a-1$ the current path contains the right-half root. At $a$ it needs the $H-1$ right siblings of sizes $1,2,4,\ldots,2^{H-2}$. These subtrees are disjoint. One retained node outside the old path can help at most one of them. Even if $m$ such nodes erase the $m$ most expensive demands, $W-1$ leaves remain. The missing left-half root needs leaf $a-1$ as well. Caching something on the left sacrifices a right-hand saving. Counting internal split positions alongside leaf addresses gives the weighted bound.
+
+\paragraph{How to prepare the right nodes.}
+A lower bound at one cut does not explain how to meet all cuts with the same memory. We rebuild the bottom levels each round. The remaining time pays for work on future right siblings, one subtree of $W/2$ leaves at a time. A job for height $k+i$ consumes $2^{i+1}$ such pieces over the same number of $W$-round blocks. Jobs with shorter periods take the \emph{last} pieces of processor time offered to them. Longer jobs receive the earlier ones.
+
+\paragraph{Why the jobs share one stack.}
+An unfinished job keeps one partial tree for every set bit in its progress count. When job $i$ runs, shorter jobs have zero progress in the current periods. Every longer job has made a multiple of $2^{i+1}$ pieces. Thus all its live partial trees occupy slots strictly above $i$. A completed job keeps just its root in its own top slot. This alignment, including what happens at the instant of a common deadline, permits $m$ jobs to share exactly $m$ slots.
+
+\paragraph{Why streaming still needs almost two paths.}
+For $m\ge2$ we prove that $2m+1$ retained slots would force the same $m$ future right siblings to be present at the start of \emph{every} positive round before the midpoint. A counting argument with capped costs first forces these roots at the cut, then propagates their presence backwards. At an earlier transition the current path needs a parent and the future path needs its right child. The remaining budget cannot supply both. To attain $2m+2$ slots we move the bottom of a long fold to the end of the preceding round and retain a single summary in place of the discarded path prefix.
+
+\paragraph{Why peak storage differs from retained storage.}
+Consider the first leaf evaluation after which a missing height-$j$ root could be derived using merges alone. At that instant at least $j+1$ live values lie inside its subtree. If the work is preparing one of the high right roots, these values coexist with the obligation to finish the current path and preserve the other future roots. Charging the entire round's leaf log against this intermediate state yields a contradiction below $3W/2-1$ leaves. At exactly that budget we can discard one more path level on each tick and use its slot as the accumulator.
+
+\section{Model and Prior Work}\label{sec:model}
+
+\subsection{Forward evaluation}
+
+The node $(u,j)$ covers $[u,u+2^j)$ and has height $j$. Tree nodes have $2^j\mid u$ and $0\le u\le N-2^j$. For an arbitrary type of labels, an indexed leaf function $D$ and address-dependent binary operations $G_{u,j}$, put
+\[
+   \node{u}{0}=D(u),\qquad
+   \node{u}{j+1}=G_{u,j}\bigl(\node{u}{j},\node{u+2^j}{j}\bigr).
+\]
+We use $j$ as the height of the children in an invocation of $G$. Multiple invocations of $D$ at the same index cost one each. Leaf generation and merging are atomic operations in the model.
+
+The authentication path for $x$ is the array $A$ with
+\begin{equation}\label{eq:sib}
+    A_j=\node{\sib(x,j)}{j},\qquad
+    \sib(x,j)=2^j\bigl(\floor{x/2^j}\mathbin{\mathrm{xor}}1\bigr),
+          \quad 0\le j<H .
+\end{equation}
+Traversal outputs the siblings. The caller obtains neither the current leaf nor the public root as part of this interface. Setup produces the path for zero and initializes the traversal state. Bounds on updates exclude setup. All output and maintenance up to the next round boundary count in the round that performs them.
+
+\paragraph{Storage and computation.}
+A slot holds one node value. A stored node is opaque and is identified for the proof by its address. Legal actions are to copy or discard a node, to obtain a leaf, or to obtain a parent from the ordered pair of children. A parent may overwrite an operand. Copies have zero cost under $(L,F)$. The model has no readable output history, side inputs of tree nodes, encodings of several values in a slot, or operations on label bits. It counts the traversal's node values separately from public control words and the internals of $D$ and $G$. All lower bounds allow arbitrary control information independent of the labels and arbitrary initialization of the retained slots. For lower bounds on retention we allow unlimited workspace within an update. For peak bounds we count all node values, including the result of a leaf evaluation before any merge. The operations are separate even when a merge overwrites one of its inputs. Values in a resident path count towards the retained capacity.
+
+This is a forward evaluation problem. The lower bounds follow from the permitted operations on addresses. They make no assertion about recovering data from a particular hash function. For correctness of the upper bounds the operations on values may even be constant. The same instructions work for every choice of $D$ and $G$.
+
+\paragraph{Three output contracts.}
+Strict traversal keeps exactly $A_0,\ldots,A_{H-1}$, also during computation, with permission to overwrite obsolete entries. Resident traversal keeps the complete path between rounds and may keep other nodes as well. Streamed traversal can emit each indexed sibling once during the call, in any order. A value is available afterwards only if the algorithm pays to retain it. For this contract a lower bound will hold even when a call is allowed to derive each output separately from the same set of sources.
+
+The bounded machine for the constructions has ordinary slots and one accumulator. It can evaluate a leaf into the accumulator, load or store an ordinary slot, or merge a left operand in an ordinary slot with the right operand in the accumulator. Only the accumulator changes on a merge. Before a resident update the accumulator is reset to a duplicate of $A_0$. Before a streamed update all discarded cells and the accumulator are overwritten by duplicates of a retained node. The strict implementation aliases its accumulator to a designated path slot and may then address only the slots below it. For example, to compute a height-two root it uses slots zero and one for partial values and slot two for the running result. Slots three and above retain their contents.
+
+\subsection{Programs over arbitrary values}\label{sec:programs}
+
+The address rules above are convenient for proving lower bounds. We now give an alternative formulation in which correctness is tested directly on the values in an array. Its instructions have no precondition concerning the \emph{contents} of an operand. This makes it possible to ask if requiring a proof of the correct sibling addresses at each merge could itself raise the optimum.
+
+For each public round number choose a finite list of commands. In a $p$-cell array $Z$ the three commands are
+\begin{align*}
+  Z_d&\gets D(u),\\
+  Z_d&\gets Z_i,\\
+  Z_d&\gets G_{u,j}(Z_i,Z_d).
+\end{align*}
+All register indices must be below $p$ and each leaf argument below $N$. A merge command chooses its own $u,j$. It may even use the same register twice. All choices are independent of node values. A public function of control information can be unrolled into these lists for any fixed tree height. This gives a lower bound without a charge for control or a uniformity condition on the choice of lists.
+
+For each level of a streamed output specify a prefix length and a cell index. The value in that cell after the prefix is emitted once at that level. This allows any order and does not give the program access to the emitted values. For resident output the first $H$ cells must contain the path at the end of the call. An extra emission at that time is free. Cells retained across calls occupy a specified consecutive range, starting at zero for resident output. A fixed relabeling of cells can be used when specifying the lists. Other cells start each call with a duplicate of the first retained value. With no retained values they start with an arbitrary blank. For a pure peak constraint we allow the whole array to survive. Setup starts from arbitrary contents.
+
+Call a program \emph{universally correct} when its lists work for every type of values, every $D,G$ and all initial contents and blanks. This order of quantification is important. A particular constant function, for example, could give equal values to all siblings.
+
+\begin{lemma}[Interpretation on addresses]\label{lem:guard}
+For a universally correct program, the required outputs can be obtained by the forward address rules within the same capacity and update costs. Conversely, a fixed list of address-correct instructions computes the corresponding values for all $D,G$.
+\end{lemma}
+\begin{proof}
+For the first direction interpret a value as a pair $(u,j)$ of natural numbers, put $D(u)=(u,0)$ and use the binary functions
+\[
+ G_{u,j}(v,w)=
+   \begin{cases}
+   (u,j+1)& v=(u,j),\quad w=(u+2^j,j),\\
+   w & \text{otherwise}.
+   \end{cases}
+\]
+Induction gives $V(u,j)=(u,j)$. On this interpretation, a merge either creates the correct parent or leaves its destination unchanged. Omit each unchanged operation. All emitted values still have the required addresses, and the transformation only decreases costs. For a derivation involving just a prefix of a round, the entire leaf log of the round is a valid upper bound on its sources.
+
+Choose all initial cells to be $(0,0)$. These can also be initialized by ordinary leaf commands during uncharged setup. If there are no survivors, take the blank to be $(N,0)$. A node whose interval ends beyond $N$ can only contribute to an ancestor whose interval also ends beyond $N$. Such a blank cannot contribute to an output. Equivalently, the instructions producing these unused values can be omitted. The proof applies with the specified resets and to the case where all cells survive.
+
+For the converse, replace each symbolic pair $(u,j)$ by $V(u,j)$. A correct merge obeys the defining equation for $V$. A leaf assignment or copy preserves this correspondence directly. Induction on the list gives the claim at every prefix.
+\end{proof}
+
+The constructions below use a more restricted accumulator machine for some steps. Section~\ref{sec:verification} explains how their implementations in a single array attain the bounds in the universal model. In particular, the one-cell gap in Theorem~\ref{th:peak} survives even if all algorithms may invoke merges freely on arbitrary array contents.
+
+\subsection{Where the bounds fit}\label{sec:prior}
+
+Jakobsson, Leighton, Micali and Szydlo~\cite{jlms} divided a tree into subtrees and prepared future subtrees while using their predecessors. Szydlo~\cite{szydlo} obtained a logarithmic worst-case traversal with at most $2H$ elementary operations per round and fewer than $3H$ stored node values. In that measure a leaf evaluation and an internal merge each count as one operation. Berman, Karpinski and Nekrich~\cite{bkn} established asymptotic time--space trade-offs. Such results leave room for different constants and additive terms when the space available is near two paths.
+
+Buchmann, Dahmen and Schneider~\cite{bds} developed the traversal commonly called BDS. Separating leaf generation from internal merging is particularly relevant when a leaf is itself the result of substantial computation. Tables~1 and~2 of Knecht and Nicola~\cite{kn} report $3H-2$ stored values with at most $H$ leaves for their height-one setting, and $3.5H-4$ stored values with at most $H/2$ leaves for the comparison log-space traversal at even heights. The longer account by Knecht, Meier and Nicola~\cite{kmn} explicitly budgets for a continuous pseudorandom generator in its comparison tables.
+
+Here, at power-of-two $H$, choosing $W=H$ gives peak storage $2H-\log_2 H$ with at most $H$ leaf evaluations. The merge cap is $2H-2-\log_2 H$. Thus the combined operation count can exceed $2H$, and BDS can use fewer leaves. Differences in generator state, the availability of leaf values and the time at which output storage may be reused also affect comparisons. Our claims concern exact optima for the stated interface. Prior techniques already include tree evaluation by a shared stack, recomputation, and advance scheduling. The specific contributions here are the aligned schedule, the matching resident bounds, the separation between resident and streamed output, and the exact cost of removing the temporary node.
+
+Barbosa et al.~\cite{barbosa} connect Jasmin implementations of XMSS and its multi-tree variant to EasyCrypt specifications. Their TreeHash proofs relate imperative tree evaluation to a functional definition. Our verification addresses a complementary question. Across invocations, which intermediate values must survive and how much work can be guaranteed in every round? We prove both necessity and sufficiency for this component on an explicit node machine.
+
+\section{Strict Traversal}\label{sec:strict}
+
+We use three elementary procedures. A call $\todoop(u,d)$ evaluates $(u,d)$ into an accumulator with scratch slots $0,\ldots,d-1$, leaving slots at and above $d$ alone. For $d=0$ it calls $D(u)$. Otherwise it evaluates the left subtree, saves that root in slot $d-1$, evaluates the right subtree using the same lower slots and merges. Induction gives $2^d$ leaves and $2^d-1$ merges. An iterative implementation processes leaves of the interval in order. After leaf offset $q$ it merges through the trailing ones of $q$, saving at the first zero bit unless the root is complete.
+
+A call $\lowop(x,d)$ runs $\todoop(\sib(x,j),j)$ and stores its result in $A_j$ for $j=d-1,d-2,\ldots,0$. Thus no completed output is disturbed. The costs are
+\begin{equation}\label{eq:low}
+     L_{\mathrm{low}}(d)=2^d-1,\qquad
+     F_{\mathrm{low}}(d)=2^d-1-d .
+\end{equation}
+Both procedures work with an accumulator outside the array or with the accumulator of the height-$j$ evaluation identified with $A_j$ itself. In strict mode $\lowop(0,H)$ initializes the path, costing $N-1$ leaves and $N-1-H$ merges.
+
+For update $n$ write $t=\valtwo(n)$, so $0\le t<H$. By~\eqref{eq:sib} the following are the only changes.
+\begin{itemize}
+\item Levels above $t$ keep their old sibling.
+\item Level $t$ becomes the left subtree $[n-2^t,n)$.
+\item At $j<t$ the new sibling is $[n+2^j,n+2^{j+1})$.
+\end{itemize}
+The old sibling at $j<t$ ends at $n-2^j$. Define $\foldop(n,e)$ for $0\le e\le t$ to start with $D(n-1)$ and, for $j=0,\ldots,e-1$, merge $A_j$ on the left of the running value. At step $j$ the parent begins at $n-2^{j+1}$. The result is $\node{n-2^e}{e}$.
+
+\begin{proof}[Theorem~\ref{th:strict}]
+Use $A_t$ as accumulator for $\foldop(n,t)$, then call $\lowop(n,t)$ with the alias convention above. Equations~\eqref{eq:sib} and~\eqref{eq:low} give the path, storage and operation counts, including $t=0$.
+
+For optimality, consider a log of all fresh leaf addresses and a separate log of all merge \emph{split positions}. Merging $(u,j)$ with $(u+2^j,j)$ records $u+2^j$. If a required subtree has no available initial node contained in it, each of its leaves must occur in the leaf log and every interior integer boundary in the merge log. This follows by induction on a derivation of the root. The two child ranges supply the two sets of interior boundaries and the final merge supplies their common boundary. This accounting remains valid with arbitrary duplication, sharing and reordering. Disjoint intervals charge different positions.
+
+No old sibling is contained in any new right sibling below level $t$. The old level-$t$ node contains all those siblings and supplies none of their descendants. The right subtrees therefore charge $2^t-1$ leaves and $2^t-1-t$ interior positions. On the left, the path from $n-1$ to the new level-$t$ root consists of nodes ending at $n$. No old sibling ends there. The old path omits leaf $n-1$ as well. Hence the left side charges that leaf and the $t$ distinct split positions $n-2^j$ for $0\le j<t$. All these charges are separate from the ones on the right. They give both lower bounds.
+
+There are $2^{H-t-1}$ integers $n$ with valuation $t$ in the traversal. Summing $2^t$ over updates gives $H2^{H-1}$. Each update uses one fewer merge than leaves.
+\end{proof}
+
+The average leaf cost is close to $H/2$, even though the single update at $N/2$ costs $N/2$ leaves. An amortized analysis alone would hide the effect that extra storage needs to address.
+
+\section{The Resident Lower Bound}\label{sec:cut}
+
+Write $a=2^{H-1}=2^{k+m}$. Just before update $a$, suppose the algorithm retains the entire old path and $m$ arbitrary extra nodes. Its new path has the left root $(0,H-1)$ and the right siblings
+\begin{equation}\label{eq:forest}
+ R_j=[a+2^j,a+2^{j+1}),\qquad 0\le j<k+m .
+\end{equation}
+The right root $(a,H-1)$ in the old path is an ancestor of all $R_j$. A cached node can be contained in at most one $R_j$. Figure~\ref{fig:cut} shows the demands for the two successive outputs.
+
+\begin{figure}[t]
+\centering
+\begin{tabular*}{0.88\textwidth}{@{\extracolsep{\fill}}cccc|cccc@{}}
+\multicolumn{4}{c|}{Leaves $0,\ldots,a-1$}&
+\multicolumn{4}{c}{Leaves $a,\ldots,N-1$}\\
+\midrule
+$L_{H-2}\ \cdots$ & $L_1$ & $L_0$ & $a-1$ &
+ $a$ & $R_0$ & $R_1$ & $\cdots\ R_{H-2}$\\
+\midrule
+\multicolumn{3}{c}{old siblings} & $\circ$ &
+\multicolumn{4}{c}{old right root}\\
+\multicolumn{4}{c|}{new left root} &
+$\circ$ & \multicolumn{3}{c}{new siblings}\\
+\end{tabular*}
+\caption{The two paths across the midpoint. $L_j=[a-2^{j+1},a-2^j)$ and $R_j$ each have $2^j$ leaves. A circle marks the leaf excluded from that path. The two rows require different nodes even at the same level.}\label{fig:cut}
+\end{figure}
+
+\begin{lemma}[Midpoint alternatives]\label{lem:bill}
+With $m$ extra retained nodes, the pair of costs $(L,F)$ at update $a$ satisfies at least one of the following componentwise bounds.
+\begin{align}
+   (L,F)&\ \ge\ (W,\wh),\label{eq:caseA}\\
+   m&\ \ge\ 1,\qquad (L,F)\ \ge\ (2W-1,2W-2-k).\label{eq:caseB}
+\end{align}
+The bounds apply for $k\ge0$ independently of $m<W$.
+\end{lemma}
+
+\begin{proof}
+If at most $s$ of the $k+m$ right subtrees have any cached source, the remaining subtrees charge at least
+\[
+  \sum_{j=0}^{k+m-s-1} 2^j\quad\text{leaves and}\quad
+  \sum_{j=0}^{k+m-s-1} (2^j-1)\quad\text{merges}.
+\]
+Indeed, removing the largest $s$ sizes minimizes both sums. A hit is credited for the entire subtree even when the cached node would pay for only part of it.
+
+If no extra node starts to the left of $a$, take $s=m$ and charge the missing leaf $a-1$ and $H-1$ distinct left splits, as in the strict proof. This gives $W-1+1$ leaves and $(W-1-k)+(k+m)$ merges. If some extra node starts to the left, take $s=m-1$ and drop all left charges. The right subtrees alone then yield~\eqref{eq:caseB}.
+\end{proof}
+
+\paragraph{Consequences.}
+With $k\ge1$, either branch implies $L\ge W$. If the space is reduced by one slot and $m>0$, use the same lemma with $k+1,m-1$ to force $L\ge2W$. For $m=0$ the output array itself requires $H$ slots. The same reasoning rules out fewer than $H+m$ retained slots for every budget $T<2W$. With $L\le W$, branch~\eqref{eq:caseB} is impossible and~\eqref{eq:caseA} forces $F\ge\wh$. Without a leaf cap the second merge bound is at least the first precisely when $W\ge k+m+1=H$.
+
+To price the work write $\alpha L+\beta F=(\alpha-\beta)L+\beta(L+F)$. In branch~\eqref{eq:caseB} the difference between the two lower bounds for $L+F$ is
+\[
+     2W-2-k-m \ \ge\ W-1-k \ \ge\ 0 ,
+\]
+using $m<W$ and $2^k\ge k+1$. This establishes the lower bound in~\eqref{eq:weighted} even when the split between leaves and merges may vary by round.
+
+\section{A Shared Schedule for All Heights}\label{sec:schedule}
+
+Set $b=k-1$ and $B=2^b=W/2$. We reserve $m$ bank cells $\bank_0,\ldots,\bank_{m-1}$ above the resident path. In the case $m=0$ there is no scheduled work. We first describe the bank independently of how the path array is used for scratch.
+
+\subsection{Jobs, chunks and deadlines}\label{sec:tasks}
+
+Group the destination indices into blocks $r$ of $W$ consecutive indices beginning at $rW$. Only offsets $1,\ldots,m$ in each block are service times, called ticks. The assumption $m<W$ leaves the boundary at offset zero free. Each tick evaluates a \emph{chunk}, the root of one height-$b$ subtree, then combines it with earlier chunks. A tick is identified by $r$ and a zero-based local tick number $q$.
+
+For $0\le i<m$, the job at height $j=k+i$ must provide a new right sibling exactly when $2^{j+1}\mid n$ and $n>0$. These are the changes strictly below the highest changed level. The job has period
+\[
+      w_i=2^{i+1}\ \text{blocks},\qquad Ww_i=2^{j+1}.
+\]
+During the period containing block $r$, let
+\begin{equation}\label{eq:target}
+     n_i=2^{j+1}\bigl(\floor{r/w_i}+1\bigr),\qquad
+     u_i=\begin{cases}n_i+2^j& n_i<N,\\0&n_i\ge N.\end{cases}
+\end{equation}
+The target is $\node{u_i}{j}$ by~\eqref{eq:sib}. It has $w_i$ chunks since $B w_i=2^j$. We process them from left to right, with chunk $p$ starting at $u_i+pB$. For an unused last period, the target at zero gives a simple total schedule with all accesses in range. Its work is included in the caps. The path for zero supplies the initial right siblings.
+
+\subsection{Scheduling without stored progress counters}
+
+Consider a stream of all ticks, ordered by time. Job $0$ sees the whole stream. Each job $i$ forwards its earliest incoming ticks to $i+1$ and consumes the final $w_i$ incoming ticks in each of its periods. Write
+\begin{equation}\label{eq:quota}
+     Q_i=(m-i)w_i,\qquad D_i=(m-i-1)w_i .
+\end{equation}
+
+\begin{lemma}[Service]\label{lem:service}
+Each period of job $i$ receives exactly $Q_i$ ticks and passes on its first $D_i$. All jobs finish by their deadlines. Every tick belongs to exactly one job.
+\end{lemma}
+\begin{proof}
+Job zero receives $mw_0=Q_0$. Each period of job $i+1$ consists of two entire periods of job $i$, so it receives $2D_i=Q_{i+1}$. Also $Q_i-D_i=w_i$ and $D_{m-1}=0$. Induction proves the assertions.
+\end{proof}
+
+The following scan computes the unique job and the next chunk number. Its inputs are $0\le q<m$ and $r\ge0$. Write $\bit_s(r)=\floor{r/2^s}\bmod 2$.
+\begin{equation}\label{eq:scan}
+\begin{array}{rl}
+  1.& z\gets (r\bmod2)m+q\\
+  2.& \textbf{for }i=0,\ldots,m-1\textbf{ do}\\
+  3.& \quad\textbf{if }z\ge D_i\textbf{ then return }(i,z-D_i)\\
+  4.& \quad z\gets z+\bit_{i+1}(r)D_i
+\end{array}
+\end{equation}
+
+To justify the scan, let $z_i$ count ticks already received in job $i$'s current period just before a tick. Its progress in chunks is $p_i=\max(0,z_i-D_i)$. For all jobs, including those the scan never reaches,
+\begin{equation}\label{eq:pos}
+  z_0=(r\bmod2)m+q,\qquad
+  z_{i+1}=\min(z_i,D_i)+\bit_{i+1}(r)D_i .
+\end{equation}
+The first term counts forwarded ticks from the current smaller period. The second counts a completed smaller period if we are in the second half of the larger period. At a job reached by the scan, the current tick is offered to it. Consequently $z_i<Q_i$. It accepts the tick exactly when $z_i\ge D_i$. Otherwise $\min(z_i,D_i)=z_i$, which is line~4. This proves the returned index and chunk number. Since $Q_i\le2^m$ by $m-i\le2^{m-i-1}$, one word of $O(H)$ bits suffices for $z$.
+
+\subsection{Why one bank suffices}\label{sec:carry}
+
+For a fixed job $i$ with $p$ chunks processed, use the following representation.
+\begin{itemize}
+\item If $p<w_i$, partition the prefix of $p$ chunks into consecutive subtrees of sizes given by the set bits of $p$, largest first. A piece of $2^u$ chunks has its root in $\bank_u$.
+\item If $p=w_i$, the completed root is in $\bank_i$. This uses the slot of its former left child. Empty prefixes impose no conditions.
+\end{itemize}
+To insert the next chunk, keep it in the accumulator. Starting at $u=0$, while bit $u$ of $p$ is one, merge $\bank_u$ on the left and increment $u$. Store the final result in $\bank_{\min(u,i)}$. The merge at bit $u$ has child height $b+u$ and parent start $u_i+(p+1-2^{u+1})B$. Thus the representation is preserved by binary addition. The complete insertion uses at most $i+1\le m$ merges after evaluating the chunk.
+
+\begin{lemma}[Alignment and reuse]\label{lem:alignment}
+If job $i$ receives the current chunk, all jobs below $i$ have zero progress in their current periods and the progress of each job above $i$ is divisible by $2^{i+1}$. Consequently the insertion into cells $0,\ldots,i$ preserves every other job's representation.
+\end{lemma}
+
+\begin{proof}
+For $h<i$ the scan went past $h$, so $z_h<D_h$. At $i$ it stopped, so $\min(z_i,D_i)=D_i$ is divisible by $w_i$. Equation~\eqref{eq:pos} gives the same divisibility for $z_{i+1}$. For all $h>i$, $D_h$ is divisible by $w_i$ too. Taking the minimum of two multiples, adding the contribution of a half period, and subtracting a quota with truncation all preserve divisibility. Therefore any unfinished higher job has no set bit below $i+1$. A complete higher job holds its root in its own slot, strictly above $i$.
+\end{proof}
+
+At the end of a period the new root occupies $\bank_i$. If the job finishes early, Lemma~\ref{lem:alignment} protects it until the period ends. No tick occurs at the boundary. Hence all simultaneously due roots can be read before the first insertion of the next block, even though the new progress counts are already zero. Induction over ticks, starting with arbitrary bank contents, proves that every due root is present. The proof does not assume separate storage when several deadlines coincide.
+
+\begin{table}[t]
+\caption{The first eight blocks for $H=6$, $k=2$, $m=3$. Each entry $(i,p)$ is a job and a zero-based chunk index. The last column lists the jobs whose roots are consumed at the following boundary.}\label{tab:trace}
+\centering
+\begin{tabular*}{0.83\textwidth}{@{\extracolsep{\fill}}rcccl@{}}
+\toprule
+Block $r$ & $4r+1$ & $4r+2$ & $4r+3$ & Due at $4r+4$\\
+\midrule
+0 & $(2,0)$ & $(2,1)$ & $(2,2)$ & none\\
+1 & $(2,3)$ & $(0,0)$ & $(0,1)$ & $0$\\
+2 & $(1,0)$ & $(1,1)$ & $(1,2)$ & none\\
+3 & $(1,3)$ & $(0,0)$ & $(0,1)$ & $0,1$\\
+4 & $(2,4)$ & $(2,5)$ & $(2,6)$ & none\\
+5 & $(2,7)$ & $(0,0)$ & $(0,1)$ & $0$\\
+6 & $(1,0)$ & $(1,1)$ & $(1,2)$ & none\\
+7 & $(1,3)$ & $(0,0)$ & $(0,1)$ & $0,1,2$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{Example.}
+In Table~\ref{tab:trace} job $2$ targets $[48,64)$. By index $5$ it has built $[48,56)$, a four-chunk prefix in $\bank_2$. Jobs $0$ and $1$ can use both lower slots without disturbing it. By index $21$ job $2$ is complete. At $32$ the bank contains the roots of $[36,40)$, $[40,48)$ and $[48,64)$ in order. They are exactly the siblings needed at levels $2,3,4$.
+
+\section{Meeting the Resident Bounds}\label{sec:upper}
+
+The first $H$ slots hold $A$ and the next $m$ hold $\bank$. Setup computes $\lowop(0,H)$ and fills the bank with copies of $D(0)$. The copies have no live role. This initialization costs $N$ leaves and $N-1-H$ merges, and works from arbitrary memory. It initializes traversal alone. Computing a public root would require a further fold.
+
+Let $\tickop(r,q)$ consist of the scan~\eqref{eq:scan}, the evaluation $\todoop(u_i+pB,b)$ using~\eqref{eq:target}, and the insertion of Sect.~\ref{sec:carry}. The following schedule updates the path in place with a bank and one transient accumulator.
+\begin{equation}\label{eq:algorithm}
+\begin{array}{rl}
+1.& t\gets\valtwo(n),\quad r\gets\floor{n/W},\quad o\gets n\bmod W\\
+2.& d\gets k\ \text{if }o=0,\ \text{and } b\ \text{otherwise}\\
+3.& \textbf{if }t\ge d\textbf{ then}\\
+4.& \quad A_t\gets\foldop(n,t)\\
+5.& \quad \textbf{for }j=d,\ldots,t-1\textbf{ do }\ A_j\gets\bank_{j-k}\\
+6.& \textbf{if }1\le o\le m\textbf{ then }\tickop(r,o-1)\\
+7.& \lowop(n,d)\\
+8.& \textbf{return }A
+\end{array}
+\end{equation}
+An empty range executes zero iterations. In particular, line~5 never indexes below zero. Off a block boundary, $t\le b$ so that loop is empty.
+
+\begin{proof}[Theorem~\ref{th:resident}, upper bound]
+Assume a correct path at $n-1$ and a valid bank through the previous tick. At a boundary $t\ge k$. The fold consumes the old lower siblings before any are overwritten. For every $k\le j<t$, $2^{j+1}$ divides $n$ and the corresponding job has just supplied the needed root. Levels above $t$ are unchanged and the bottom $k$ levels are rebuilt. Off a boundary, level $b$ changes only if $t=b$, in which case the fold updates it. A tick may overwrite the bottom $b$ path slots, whose old contents have no further use. The rebuild restores them. In both cases the result satisfies~\eqref{eq:sib}. Lemmas~\ref{lem:service} and~\ref{lem:alignment} maintain the bank.
+
+At a boundary there is no tick. The cost is exactly
+\[
+       L=1+(W-1)=W,\qquad
+       F=t+W-1-k\le W-1+m.
+\]
+Off a boundary, add an optional fold, one possible tick and the mandatory rebuild. This gives
+\begin{align*}
+       L&\le 1+B+(B-1)=W,\\
+       F&\le b+(B-1)+m+(B-1-b)=W-2+m .
+\end{align*}
+The tick and the rebuild share scratch cells in the array. Neither needs a second accumulator. At the midpoint $t=k+m$ both claimed caps are attained together. Lemma~\ref{lem:bill} and its consequences prove optimality.
+\end{proof}
+
+\paragraph{Control storage.}
+Besides the labels, only the current index must persist for fixed parameters. All bank offsets and target starts come from that index. An iterative tree evaluation needs a leaf counter and a bit scan. The schedule and insertions use a constant number of $O(H)$-bit words, including temporaries. The scan needs at most $m$ iterations. On a word RAM, the total number of control operations per update is $O(H+W)$, including the $O(H)$ output writes. This statement uses shifts, bit operations, addition, subtraction and comparison on such words. It follows from the loops and the merge counts. It is separate from the machine's node counts.
+
+\paragraph{Finite totals.}
+The explicit schedule including unused final jobs has a useful independent check. Write $R=N/W=2^{m+1}$. For updates $1$ through $N-1$, its totals satisfy
+\begin{align}
+  L_\Sigma&=(W-1+m)N/2+2R-W,\label{eq:suml}\\
+  F_\Sigma&=L_\Sigma-N(k-1)+2R(k-2)+1-m .\label{eq:sumf}
+\end{align}
+There are $R-1$ boundary rebuilds and $R(W-1)$ other rebuilds. The folds occur at all $2R-1$ positive multiples of $B$ below $N$. The $mR$ chunks each cost $B$ leaves. Adding these terms gives~\eqref{eq:suml}. For merges, the rebuilds save $k$ or $b$ per call relative to their leaves. Folds use $(2R-1)b+\sum_{u=1}^{2R-1}\valtwo(u)$ merges. Counting multiples of each power of two gives $\sum_{u=1}^{2R-1}\valtwo(u)=2R-1-(m+2)$. The chunks and insertions form $\sum_{i<m}R/w_i=R-2$ complete trees in total, one merge fewer than leaves for each tree. Substitution gives~\eqref{eq:sumf}. These two totals describe this schedule and carry no average-case optimality claim.
+
+\section{Exact Storage with Streamed Output}\label{sec:stream}
+
+We prove Theorem~\ref{th:stream} in a relaxation that avoids assumptions about how a call orders its outputs. For $1\le x<N$, write $C(x)$ for the incoming cache and $Y(x)$ for the list of fresh leaf addresses in the round. A label is \emph{derivable} if it is a cache entry, is a leaf in the list or has two derivable children. Require every output and every outgoing cache entry to be derivable from $C(x),Y(x)$. Allow arbitrary $C(1)$, unlimited temporary storage, $|C(x)|\le S$ and $|Y(x)|\le W$. Two consecutive rounds can be combined by taking the first cache and concatenating their leaf lists. One proves this by substituting a derivation of each carried node into the second round.
+
+\subsection{Counting disjoint sources}
+
+Fix a positive integer $P$. Give each entry of the incoming cache $P$ units of credit and each fresh leaf one unit, counting multiplicity. A set of source addresses receives the sum of the credits of entries in it. The total credit in a round is at most $PS+W$ and over two rounds at most $PS+2W$. For an interval $I$ let $c(I)$ be the credit of sources whose \emph{entire} node interval is contained in $I$.
+
+\begin{lemma}[Subtree credit]\label{lem:credit}
+A derivable root on $I$ requires $c(I)\ge\min(P,|I|)$. For $|I|\ge2P$, a root absent from the incoming cache requires $c(I)\ge 2P$.
+\end{lemma}
+\begin{proof}
+In the absence of any contained cache entry every leaf of $I$ must be in the log. A single contained entry supplies credit $P$. For the second assertion, the absent root is internal, so obtaining it requires each child. Apply the first assertion to the two disjoint halves.
+\end{proof}
+
+Let $a=2^{k+m}$ and use either $P=W$ or $P=W/2$. For a leaf $x<a$, all its siblings below the top level lie in $[0,a)$. These disjoint intervals, one of each height $0,\ldots,k+m-1$, require credit
+\begin{equation}\label{eq:side}
+      \sum_{j=0}^{k+m-1}\min(P,2^j)=W-1+mP .
+\end{equation}
+Call levels $j\ge k$ below the top \emph{high}. The $m$ high right siblings $R_j$ of leaf $a$ require $mP$. For $P=W/2$, absence of any one high root in either collection adds at least $P$ to the corresponding bound, by Lemma~\ref{lem:credit}.
+
+When producing the right root $[a,N)$, a further $P$ units can be charged to sources whose \emph{start} lies in $[a,a+W)$. Indeed, trace each of the first $W$ leaves of the right half down the derivation. Either a cache entry starts there, or all $W$ leaves are fresh. These charges are separate from all the high $R_j$, which start at or beyond $a+W$.
+
+\begin{lemma}[Single-round constraint]\label{lem:one}
+Suppose a round for $x<a$ can also derive the $m$ high right siblings of leaf $a$. Then
+\begin{equation}\label{eq:one}
+        W-1+(2m+1)P \ \le\ PS+W.
+\end{equation}
+If $S\le2m+1$ and $P=W/2>1$, all these high right roots are already in the incoming cache. Every high sibling $I$ of $x$ below the top has $c(I)<2P$ and is already in that cache as well.
+\end{lemma}
+\begin{proof}
+Use~\eqref{eq:side}, the $m$ high right siblings and the separate credit for the beginning of the right half. The three sets of sources are disjoint. The slack in~\eqref{eq:one} is at most one unit under the given space constraint. A high sibling with credit at least $2P$ would use at least $P>1$ additional units. Lemma~\ref{lem:credit} therefore forces all the stated roots.
+\end{proof}
+
+\subsection{The midpoint and the preceding rounds}
+
+Consider the two rounds $a-1$ and $a$, with the incoming cache of round $a-1$. There are two cases.
+
+\paragraph{No cached node starts at $a$.}
+Round $a-1$ must produce the right-half root. Every node along its leftmost branch starts at $a$. Unfolding the derivation along that branch shows that every high $R_j$ must be derivable in this round. Lemma~\ref{lem:one} applies.
+
+\paragraph{Some cached node starts at $a$.}
+Combine the leaf lists of both rounds. The two collections of siblings below the top, one on each side of the midpoint, each require the credit in~\eqref{eq:side}. The cached node starting at $a$ is in neither collection. Also the left root required at round $a$ covers leaf $a-1$. Tracing that leaf needs a fresh occurrence or a cached node ending at $a$ that contains it. This contributes at least one further unit, separate from all the preceding charges. We obtain
+\begin{equation}\label{eq:two}
+      2(W-1+mP)+P+1\ \le\ PS+2W .
+\end{equation}
+
+Taking $P=W\ge2$ in either~\eqref{eq:one} or~\eqref{eq:two} gives $S\ge2m+1$. To prove the remaining one-slot separation, suppose $m\ge2$ and $S\le2m+1$. Then $m<W$ implies $W\ge4$. Choose $P=W/2$. In the first case Lemma~\ref{lem:one} forces all high $R_j$ to be cached already at the start of round $a-1$. In the second case the slack in~\eqref{eq:two} is at most one, so an absent high $R_j$ would also contradict Lemma~\ref{lem:credit}.
+
+\begin{lemma}[Backward propagation]\label{lem:back}
+Under these assumptions all high $R_j$ occur in $C(x)$ for every $1\le x<a$.
+\end{lemma}
+\begin{proof}
+We just proved the case $x=a-1$. If those roots are in $C(x+1)$, the retention rule makes them derivable during round $x$. Lemma~\ref{lem:one} forces their presence in $C(x)$. Descending induction proves the claim.
+\end{proof}
+
+Now put $n=2W$. Since $a\ge4W$, the rounds $n-1,n,n+1$ lie strictly before $a$. Lemmas~\ref{lem:back} and~\ref{lem:one} apply to each of the first two rounds using its outgoing cache. In round $n-1$ the sibling at height $k+1$ is $I=[2W,4W)$. Its root is present and $c(I)<2P$. In round $n$ the sibling at height $k$ is $J=[3W,4W)$, whose root must be present in $C(n)$. Hence round $n-1$ derives that root too. The cached root of $I$ contributes $P$ units, and by Lemma~\ref{lem:credit} the proper subinterval $J$ contributes a separate $P$. This contradicts $c(I)<2P$. The contradiction proves $S\ge2m+2$ for $m\ge2$.
+
+\subsection{Attaining the streaming bound}\label{sec:streamup}
+
+For $m\ge2$, use the resident machine but retain only slots $b,\ldots,H+m-1$ after output and postprocessing. There are $H+m-b=2m+2$ of them. The path occupies its usual slots at the instant of emission, so the implementation can send the siblings in increasing order if desired.
+
+\paragraph{After emitting the path for $x$.}
+Let $n=x+1$. Leave the bank and all $A_j$ for $j\ge k$ unchanged. Prepare slot $A_b$ as follows.
+\begin{enumerate}
+\item If $W\mid n$, store $\foldop(n,k)$ in $A_b$. This is a height-$k$ summary of the preceding $W$ leaves.
+\item If $B\mid n$ but $W\nmid n$, store $\foldop(n,b)$ in $A_b$. This is the new sibling at $b$.
+\item Otherwise keep $A_b$. In this case its value does not change for the next path.
+\end{enumerate}
+Discard the $b$ lower slots. This postprocessing costs at most one leaf and $k$ merges. Setup performs it after emitting path zero. It may be omitted at the end of traversal.
+
+\paragraph{Before emitting the path for $n$.}
+At a boundary, load the height-$k$ summary from $A_b$. Resume the fold at $k$ and continue through $t-1$, where $t=\valtwo(n)$. Store its result at $A_t$, copy bank entries as in line~5 of~\eqref{eq:algorithm} and call $\lowop(n,k)$. This costs $W-1$ leaves and $t-k+W-1-k$ merges. Including the postprocessing for the following round gives at most $W$ leaves and $W-1+(t-k)\le W-1+m$ merges.
+
+Away from boundaries all siblings at and above $b$ are already correct. Perform the scheduled tick if there is one, then call $\lowop(n,b)$. This uses at most $B+B-1$ leaves and $(B-1)+m+(B-1-b)$ merges. Adding postprocessing gives at most $W$ leaves and $W-1+m$ merges. The two cases establish by induction the claimed output and the retained state. The simultaneous node count is unchanged from the resident machine.
+
+\paragraph{The two small cases.}
+For $m=0$ or $m=1$, retain the top $H-k$ path slots and $m$ extra slots, hence $2m+1$ nodes. When $m=1$ the only new right sibling needed at height at least $k$ is the root of $[3W,4W)$ at $2W$. Build it during setup and retain it. For each output rebuild the bottom $k$ slots. After emission, if the next index $n<N$ is divisible by $W$, perform the entire fold through height $t=\valtwo(n)$ and copy the saved right root when $t>k$. Now the top slots are ready for the next call. This costs at most $(W-1)+1$ leaves and $(W-1-k)+(k+m)$ merges. Together with the lower bounds this finishes the proof of Theorem~\ref{th:stream}.
+
+\section{The Cost of Removing the Temporary Node}\label{sec:hard}
+
+We now prove Theorem~\ref{th:peak}. Throughout this section the path is resident. In particular, a round starts and ends with all $H$ path nodes in memory. We may grant the algorithm any ordering of its cells between operations. The lower bound will even allow arbitrary closure under merging between leaf evaluations. After evaluating a new leaf, only that leaf and values that survived from the preceding state can be present. The new leaf occupies a cell before it can participate in any merge.
+
+\subsection{A necessary intermediate state}
+
+Call a node \emph{available} from a state if it is derivable from that state's slots using only merges. Copies, deletions and merges cannot enlarge the set of available nodes. Only a leaf evaluation can do so. Register requirements for evaluating expression trees are a classical subject~\cite{sethi}. We need a local form of the complete-tree storage bound that applies to a subtree inside a larger schedule with a preexisting cache.
+
+\begin{lemma}[First availability]\label{lem:first}
+Suppose a height-$j$ root is unavailable at the beginning of a computation and available at its end. At some instant at least $j+1$ simultaneous node values have intervals contained in its subtree.
+\end{lemma}
+\begin{proof}
+Consider the first leaf event after which the root is available. At height zero the leaf itself is present. At positive height the root cannot occur literally just after this event. A surviving copy would already have been available, and a leaf event creates no internal node. Both children are therefore available by derivation. At least one of the two was unavailable immediately before the event. Apply the induction hypothesis at this same event to that child, giving $j$ live nodes in it. The other child needs at least one live node in its own disjoint interval. This proves the result even when one operand can be overwritten.
+\end{proof}
+
+\subsection{A budget that prevents new high roots}
+
+Assume $m\ge2$, put $P=B=W/2\ge2$, and suppose that a traversal has peak $H+m$ and leaf budget
+\begin{equation}\label{eq:less}
+             T<W+B-1.
+\end{equation}
+Retain the notation $a=N/2$ and $R_j$ from~\eqref{eq:forest}. We identify a subtree with its root where membership in storage is concerned.
+
+\paragraph{Midpoint.}
+At the start of round $a$ all $m$ high $R_j$ with $k\le j<k+m$ must be present. No element of the old path is contained in any of the $R_j$, so we may restrict the incoming sources for these siblings to the extra nodes and the fresh leaves. Their credit is at most $mB+T$. The right siblings require $mB+W-1$. If one high root were absent, Lemma~\ref{lem:credit} would add $B$, contradicting~\eqref{eq:less}.
+
+\begin{lemma}[No new high root]\label{lem:frozen}
+For $1\le x<a$, if the state at the end of round $x$ contains all $m$ high $R_j$, then so does the state at the beginning of that round.
+\end{lemma}
+\begin{proof}
+Fix a high $I=R_j$ with at most one incoming node contained in it. Suppose its root is absent. As $|I|\ge W=2B$, at least one child has no incoming source. In particular the root is unavailable, and at least $B$ fresh leaves in $I$ are necessary over the round. By Lemma~\ref{lem:first}, at some state $M$ during the round at least $j+1\ge k+1$ nodes are contained in $I$.
+
+Use this intermediate state as the cache for a credit count. Give it the \emph{whole} round's log, including all earlier leaf calls. Every final value is derivable from these sources since the remaining suffix uses only part of the log. Credit is at most $(H+m)B+T$. The final left path below its top, the high right roots and the start of the right half require $W-1+(2m+1)B$ as in~\eqref{eq:one}. But the contribution for $I$ can now be raised from $B$ to $(k+1)B+B$. The first term counts the live nodes. The second counts the fresh leaves of $I$. This gives
+\begin{align*}
+  (H+m)B+T
+     &\ge W-1+(2m+1)B-B+(k+1)B+B\\
+     &=(H+m)B+W+B-1,
+\end{align*}
+contradicting~\eqref{eq:less}. Counting a previously evaluated leaf again as a live source is legitimate because the upper bound budgets both the state and the entire log.
+
+Thus each high $R_j$ with at most one incoming source has its root already present. In particular each interval requires at least one source and an absent root would require at least two. These intervals are disjoint and none contains any node of the incoming path. The $m$ spare slots therefore hold exactly the $m$ roots.
+\end{proof}
+
+\begin{proof}[Theorem~\ref{th:peak}, lower bound]
+Backward induction forces all the high $R_j$ to occupy the spare cells throughout the first half. Consider the transition to $n=2W<a$. The new right siblings at levels $0$ through $k$ cover $[n+1,2n)$, which is contained in $[0,a)$. None of their descendants is in the old path, and all spare slots are occupied by nodes to the right of $a$. The round requires at least $2W-1$ fresh leaves. This contradicts~\eqref{eq:less}. For other cases the retained lower bound from Sect.~\ref{sec:cut} already gives the required peak lower bound.
+\end{proof}
+
+\subsection{A matching construction in $H+m$ cells}
+
+At setup, compute the bank's inactive values directly in its cells. Initialize the path by the strict procedure. For $m\ge2$ use the same jobs, periods and scan, with the following changes.
+
+\paragraph{Service rounds.}
+Off a block boundary all siblings at levels $k$ and above remain unchanged. At a tick use $A_b$ as the accumulator, with $A_0,\ldots,A_{b-1}$ as scratch for the chunk. Perform every bank merge into this same $A_b$, save the result in the selected bank slot and rebuild all $k$ low levels by the strict procedure. There is no fold on these rounds. This costs $B+(W-1)$ leaves. It uses only the original $H+m$ cells, including during evaluation of the chunk.
+
+\paragraph{All other rounds.}
+Write $t=\valtwo(n)$. Use $A_t$ for the fold as in strict mode. Rebuild levels below $\min(t,k)$, then copy the due right roots, if any, into levels $k$ through $t-1$. The bank contents are correct because the service times have not changed. This costs $2^{\min(t,k)}\le W$ leaves.
+
+For $m=0$ use strict traversal. For $m=1$ compute the single future right root in setup as in Sect.~\ref{sec:streamup}, then use the rule for non-service rounds on every round. This also fits in $H+m$ cells. For all cases the total number of merges per update in this construction is bounded by
+\[
+    W-1+m+
+    \begin{cases}
+      0 & m\le1,\\
+      \max(0,B-1-k)&m\ge2 .
+    \end{cases}
+\]
+Indeed, service uses at most $B-1+m$ merges for preparation and $W-1-k$ to rebuild, while the remaining rounds use at most $W-1+m$. Theorem~\ref{th:resident} supplies the construction when one more simultaneous slot is permitted. This proves Theorem~\ref{th:peak}.
+
+\section{Mechanization and Independent Checks}\label{sec:verification}
+
+The accompanying \code{Merkle.lean} is a single Lean~4 file~\cite{lean} importing only the bundled \code{Std} library. It formalizes natural-number costs. The proofs are uniform in the height and the leaf function. The finite tests described below serve a different purpose, checking that explicit implementations agree with the mathematics.
+
+\subsection{What the machine proves}
+
+\paragraph{Forward derivations and operational costs.}
+The inductive predicate \code{Derives} closes an initial supply under one rule for ordered merges. \code{Paid} augments it with leaf and split logs. A machine execution \code{Exec} carries its two cost indices and a bound on ordinary slot addresses. An induction on executions produces shared logs of exactly those lengths. Thus a sequence of arbitrary copies cannot generate extra budget or supply a missing descendant. For the upper bounds, the proofs construct executions by induction and establish frame conditions for the cells that must survive.
+
+\paragraph{Visibility across calls.}
+An \code{Online} witness consists of a position-indexed state invariant, initialization, visibility of each path and a bounded transition from every state satisfying the invariant. A separate reachability proof prevents a vacuous invariant from evading the midpoint bound. In \code{Strict}, a phase designates slot $d$ as the accumulator and runs a machine whose ordinary addresses are strictly below $d$. In \code{Streamer}, an execution is split at a point where the whole path is visible. Both pieces are charged to the same round. The next call resets all discarded slots. The theorem \code{of\_streamer} turns any such bounded implementation into a witness for the more general streamed derivability relation \code{Run}.
+
+\paragraph{Peak space.}
+The relation \code{Walk} records a list of leaf events and enforces the capacity on the list of live nodes at each stage. It allows arbitrary merge closure between leaf events. The predicate \code{Fits} quantifies over all resident cache sizes fitting the peak. The proofs transfer \code{Exec} and \code{Strict} computations into this relaxation. For the construction with no spare slot, a service round embeds the chunk and bank computations into $b+m$ ordinary cells and one accumulator, while the unchanged high siblings occupy the remaining $H-k$ cells. A strict rebuild follows. The lower bound applies even to the more permissive relation.
+
+\begin{table}[t]
+\caption{Selected declarations in \code{Merkle.lean}. All names are relative to the namespace \code{Paths}. The command list at the end prints transitive axiom dependencies.}\label{tab:lean}
+\centering
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}ll@{}}
+\toprule
+Mathematical claim & Lean declaration\\
+\midrule
+Strict transition optimum & \code{Machine.strict\_optimum}\\
+Strict totals & \code{Machine.strict\_total}, \code{strict\_hash\_total}$^{*}$\\
+Midpoint alternatives & \code{Machine.cut\_actual}\\
+Service and alignment & \code{Clock.period\_step}, \code{aligned\_progress}$^{*}$\\
+Concurrent jobs and deadlines & \code{Bank.simultaneous}, \code{all\_deadlines}$^{*}$\\
+Peak machine, one update & \code{Machine.peak\_step}\\
+Resident leaf and merge caps & \code{Machine.sharp}, \code{exact\_pair}$^{*}$\\
+Independent caps for $H\le W$ & \code{Machine.exact\_box}\\
+Weighted minimax equality & \code{Machine.weighted\_optimum}\\
+Propagation and contradiction & \code{Flow.backwards}, \code{sharp\_lower}$^{*}$\\
+Streamed constructions & \code{Machine.flow\_device}, \code{small\_device}$^{*}$\\
+Streamed minimum & \code{Flow.exact\_streaming}\\
+First availability & \code{Space.occupancy}\\
+Retained interval & \code{Space.exact\_retention}\\
+Peak lower bound & \code{Space.peak\_lower}\\
+Peak trade-off & \code{Space.peak\_curve}, \code{tight\_time}$^{*}$\\
+\bottomrule
+\multicolumn{2}{@{}l}{$^{*}$The second name uses the first name's namespace.}
+\end{tabular*}
+\end{table}
+
+\subsection{From the symbolic machine to executable instructions}\label{sec:flat}
+
+The important distinction here is between a proof about a permissive cost model and the existence of a program on the stated amount of memory. For example, a free step of \code{Walk} could derive many new roots without exhibiting an order in which they fit. We therefore prove feasibility a second time at the level of the individual writes of Sect.~\ref{sec:programs}.
+
+\paragraph{A single array.}
+The inductive relation \code{ArrayCode.Moves} allows one leaf assignment, copy or merge at a time, with the two cost indices and all cell bounds. It has no simultaneous permutation instruction. A \code{Wiring} maps ordinary slots injectively into physical cells and designates a distinct cell for the accumulator. The theorem \code{map\_exec} translates an accumulator execution through this map and proves that every unused cell is unchanged. In particular, for a service round without a spare cell the map is
+\[
+       \operatorname{acc}=b,\qquad
+       \operatorname{loc}(i)=
+       \begin{cases}
+          i & i<b,\\
+          H+i-b & b\le i<b+m.
+       \end{cases}
+\]
+Thus the intervening cells $b+1$ through $H-1$ remain undisturbed. Each bank-to-path copy is a separate write. Both initialization and subsequent rounds are checked. This proves the upper bounds on merges as well as leaf calls in Sect.~\ref{sec:hard}.
+
+\paragraph{Correct outputs for every input algebra.}
+The relation \code{Correct} specifies the legality and costs of lists of actual instructions. The lists are chosen before the type of values, the leaf and merge functions, and the initial contents. Its last clause reads the first $H$ cells at every round and compares them directly with the recursively specified values. The theorem \code{compile} constructs these lists from a device invariant. A setup prefix can fill the array with copies of leaf zero to handle arbitrary initial data. The theorem \code{reflect} uses the interpretation of Lemma~\ref{lem:guard} in the opposite direction. Together these prove \code{equivalence}. In particular, if a universally correct list merged the wrong operands, our simulation does not have to accept that merge as a correct symbolic operation.
+
+\begin{table}[t]
+\caption{Statements about programs on values, all in \code{Paths.ArrayCode}. The conditions for streamed and resident schedules quantify over work capacities independently of retained capacity.}\label{tab:value}
+\centering
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}ll@{}}
+\toprule
+Result & Lean declarations\\
+\midrule
+Value programs and node executions & \code{compile}, \code{reflect}, \code{equivalence}\\
+Strict lower and upper bounds & \code{pointwise\_lower}, \code{pointwise\_attained}\\
+Strict program totals & \code{total\_lower}, \code{total\_attained}\\
+Timing and emission order & \code{translate}, \code{projection}\\
+Resident minimum and cost & \code{retention}, \code{weighted}\\
+Merge and independent caps & \code{merge\_price}, \code{independent}\\
+Streamed, unrestricted workspace & \code{stream\_exact}\\
+Streamed, with both caps & \code{stream\_capped}\\
+Peak with and without a merge cap & \code{curve}, \code{free\_merges}\\
+Tight time at hard capacity & \code{semantic\_time}\\
+Height 20, resident & \code{fast20}, \code{hard20}, \code{unlimited20}\\
+Height 20, streamed & \code{write20}, \code{write20\_caps}\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{Retention and output order.}
+The second program interface, \code{Valid}, adds the cell reset at round boundaries and observes each output at its specified instruction prefix. In the streamed lower bound, \code{projection} proves a common derivability statement for all such prefixes. Its proof includes the case of zero retained cells. Conversely, \code{translate} takes two machine executions separated by the instant of emission and constructs the complete schedule, with all commands and emission times fixed before choosing the label functions. For resident output the proof of \code{session\_cut} charges any number of temporary cells to the same retained supply. Table~\ref{tab:value} lists the resulting end-to-end statements.
+
+\paragraph{What is generated.}
+These are existence and lower-bound theorems about finite instruction sequences. The mathematical witnesses may use classical choice to select a sequence. A device implements the formulas of Sects.~\ref{sec:strict}--\ref{sec:hard} directly and need not store instruction lists. In particular \code{Clock.choose\_correct} proves that the explicit scan gives the job and chunk at tick $mr+q$. The executable tests below exercise implementations of those formulas.
+
+\paragraph{Trust boundary.}
+Tables~\ref{tab:lean} and~\ref{tab:value} locate the principal results. Lean checks the weighted statement for natural weights $\alpha=u+v,\ \beta=v$ and every natural cap. The extension to real weights uses the two inequalities for $L$ and $L+F$ in Sect.~\ref{sec:cut}. The asymptotic corollary, word-operation analysis and resident schedule totals~\eqref{eq:suml}--\eqref{eq:sumf} are paper calculations. The C and Python programs are separate implementations. There is no claim of compiler verification, bounds on the internals of the leaf generator, or a proof of any signature scheme's security.
+
+\subsection{Reproduction and tests}
+
+With Lean~4.37.0, run the following from the directory containing the source.
+\begin{verbatim}
+lean -DwarningAsError=true -o Merkle.olean Merkle.lean
+leanchecker --fresh --verbose Merkle
+\end{verbatim}
+Set \code{LEAN\_PATH} to the source directory if needed. The second command replays the compiled module in a fresh kernel. All 103 dependency reports list only \code{propext}, \code{Classical.choice} and \code{Quot.sound}. There are no admitted proofs, custom axioms or native evaluation shortcuts. The artifact exports these declarations with their dependencies and checks their presence and the axiom list. Six checkers bundled with this toolchain accepted the same export, namely the default Lean kernel, its paranoid variant, Lean4Lean, Nanoda, Con-Leche and Con-Ron. They cannot detect a modeling error.
+
+\paragraph{Address tests.}
+Two C11 implementations use $H+m$ address labels, one with an additional accumulator and one without. They check bounds, child order and every output against~\eqref{eq:sib}. The former also checks simultaneous attainment of its caps at the midpoint and both totals. Each checked 3,272,798 updates across 54 traversals, including all admissible pairs through height 12, $(H,k)=(16,4)$ and height 20 with $k=4,5,6$. At $(20,4)$ the respective maxima for leaves and merges were $(16,30)$ and $(23,33)$.
+
+\paragraph{Value tests.}
+A Python oracle builds a full tree with public, address-tagged SHA-256 values. Independently of the scan it groups available ticks and removes the last $w_i$ per job. It invalidates discarded cells, checks each path against the tree and reconstructs the root. It checked 39,354 paths in 112 traversals through height 10 across all three contracts. Both resident variants agree with the C programs on peak and total counts. The test oracle's tree and calendar are outside the traversal model.
+
+\section{Scope and Further Questions}\label{sec:limits}
+
+The in-place question has a positive answer with strict overwriting and a sharp cost for doing so. Requiring linear worst-case time forces storage close to two paths even with a write-only interface. The resident model admits an exact peak bound even between adjacent powers of two. The minimum simultaneous peak for streamed output, and optimal schedules outside the range $m<2^k$, remain open here. The proofs also leave out non-perfect trees, leaf values supplied by a surrounding protocol, and any cost of maintaining forward-only generator state. In particular, the index used by the schedule is a mathematical position. A deployed stateful signer has separate obligations for key handling and persistent state management.
+
+\paragraph{Disclosure of generative AI use.}
+This work was predominantly generated by OpenAI Codex (GPT-6). The Chinese prompt asked for an open problem in post-quantum cryptography outside cryptanalysis, a solution, a CRYPTO paper and Lean verification. AI use covered the search, model, proofs, Lean code, tests and manuscript. The checks do not establish historical priority or independent human review.
+
+\bibliographystyle{splncs04}
+\bibliography{refs}
+\end{document}
+

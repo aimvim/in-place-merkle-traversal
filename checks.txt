@@ -1,0 +1,17 @@
+Lean (version 4.37.0, x86_64-w64-windows-gnu, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)
+Targets: 103
+Lean source SHA-256: 1a842cdae429d6088657bb2763aab4459e625cab1df8885fe42796f873ed0665
+All target names present. Axioms: Classical.choice, Quot.sound, propext
+Running leanchecker
+leanchecker exit 0
+Running leanchecker-paranoid
+leanchecker-paranoid exit 0
+Running lean4lean
+lean4lean exit 0
+Running nanoda_bin
+nanoda_bin exit 0
+Running con-leche
+con-leche exit 0
+Running con-ron
+con-ron exit 0
+All six checks accepted the selected export.
